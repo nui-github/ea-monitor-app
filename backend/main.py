@@ -10,10 +10,13 @@ except ImportError:
     mt5 = None
     MOCK_MODE = True
 
-# Two MT5 terminal installations on the VPS, each logged into its own account.
+# One MT5 terminal installation per account on the VPS, each logged into its own account.
+# Adding an account: install another terminal, log it in, add its path here, and add the id
+# to ACCOUNT_IDS in frontend/app/dashboard.tsx (plus an EA_PROFILES entry if it runs an EA).
 ACCOUNT_PATHS = {
     1: r"C:\Program Files\MetaTrader 5\terminal64.exe",
     2: r"C:\Program Files\MetaTrader 5 - Port2\terminal64.exe",
+    3: r"C:\Program Files\MetaTrader 5 - Port3\terminal64.exe",
 }
 
 TIMEFRAME_NAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"]
@@ -37,7 +40,7 @@ else:
 #   SELL: mirror image (close below EMA20, EMA20 below EMA60, ADX >= 20)
 #   otherwise no trend -> EA waits. The EA only re-evaluates when an H4 bar closes.
 EA_SIGNAL_RULE = {"ema_fast": 20, "ema_slow": 60, "adx_period": 14, "adx_min": 20.0}
-EA_DEFAULT_SYMBOL = {1: "XAUUSDm", 2: "XAUUSDm"}
+EA_DEFAULT_SYMBOL = {1: "XAUUSDm", 2: "XAUUSDm", 3: "XAUUSDm"}
 
 # GoldTrendScalper v1.00 votes on 8 timeframes (+1 if close > EMA20 > EMA50, -1 if the
 # reverse, else 0). W1/D1 read the bar still forming, every other TF the last closed bar.
@@ -296,7 +299,7 @@ def get_positions(account_id: int):
     ensure_connection(account_id)
 
     if MOCK_MODE:
-        return _mock_positions[account_id]
+        return _mock_positions.get(account_id, [])
 
     positions = mt5.positions_get()
     if positions is None:
@@ -553,9 +556,10 @@ def get_ea_signal(account_id: int, symbol: Optional[str] = Query(None)):
     """
     ensure_connection(account_id)
     profile = EA_PROFILES.get(account_id)
-    if profile is None:
-        raise HTTPException(status_code=404, detail=f"No EA profile for account {account_id}")
     symbol = symbol or EA_DEFAULT_SYMBOL.get(account_id, "XAUUSDm")
+    if profile is None:
+        # Account exists but no EA rule has been configured for it yet.
+        return {"symbol": symbol, "kind": "none", "profile": None}
 
     if not MOCK_MODE:
         mt5.symbol_select(symbol, True)
@@ -660,8 +664,8 @@ def close_all(account_id: int):
     ensure_connection(account_id)
 
     if MOCK_MODE:
-        closed = len(_mock_positions[account_id])
-        _mock_positions[account_id].clear()
+        closed = len(_mock_positions.get(account_id, []))
+        _mock_positions.get(account_id, []).clear()
         return {"closed": closed, "errors": []}
 
     positions = mt5.positions_get()
@@ -676,8 +680,9 @@ def close_profitable(account_id: int):
     ensure_connection(account_id)
 
     if MOCK_MODE:
-        profitable = [p for p in _mock_positions[account_id] if p["profit"] > 0]
-        _mock_positions[account_id] = [p for p in _mock_positions[account_id] if p["profit"] <= 0]
+        current = _mock_positions.get(account_id, [])
+        profitable = [p for p in current if p["profit"] > 0]
+        _mock_positions[account_id] = [p for p in current if p["profit"] <= 0]
         return {"closed": len(profitable), "errors": []}
 
     positions = mt5.positions_get()

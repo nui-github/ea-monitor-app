@@ -44,7 +44,8 @@ import {
   Check,
 } from "lucide-react";
 
-const ACCOUNT_IDS = [1, 2];
+// Keep in sync with ACCOUNT_PATHS in backend/main.py.
+const ACCOUNT_IDS = [1, 2, 3];
 
 function apiFetch(url: string, init?: RequestInit) {
   return fetch(url, init);
@@ -300,7 +301,7 @@ export function OverviewTab() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="พอร์ต" value={String(ACCOUNT_IDS.length)} sub="พอร์ตเชื่อมต่อ" icon={Wallet} />
+        <StatCard label="พอร์ต" value={data ? String(data.accounts.filter((a) => !a.error).length) : "—"} sub="พอร์ตเชื่อมต่อ" icon={Wallet} />
         <StatCard label="ออเดอร์เปิด" value={String(data?.total_open_positions ?? "—")} sub="รวมทุกบัญชี" icon={ListOrdered} />
         <StatCard label="Balance รวม" value={data ? `${data.total_balance.toFixed(2)}` : "—"} sub="USD" icon={DollarSign} />
         <StatCard
@@ -832,12 +833,12 @@ function AccountComparisonChart({ stats, accountLabels }: { stats: AccountStat[]
       {stats.length === 0 ? (
         <div className="text-zinc-500 text-sm py-6 text-center flex-1 flex items-center justify-center">กำลังโหลด...</div>
       ) : (
-        <div className="flex items-end justify-center gap-8 flex-1" style={{ minHeight: barMaxH + 48 }}>
+        <div className="flex items-end justify-center gap-3 sm:gap-8 flex-1" style={{ minHeight: barMaxH + 48 }}>
           {stats.map((s) => {
             const h = Math.max((Math.abs(s.profit) / maxAbs) * barMaxH, 2);
             const positive = s.profit >= 0;
             return (
-              <div key={s.accountId} className="flex flex-col items-center gap-1 w-24">
+              <div key={s.accountId} className="flex flex-col items-center gap-1 w-20 sm:w-24">
                 <div className={`text-xs font-semibold ${positive ? "text-emerald-400" : "text-red-400"}`}>
                   {positive ? "+" : ""}{s.profit.toFixed(2)}
                 </div>
@@ -1929,7 +1930,14 @@ interface GtsSignal extends EaSignalBase {
   };
 }
 
-type EaSignal = GsgSignal | GtsSignal;
+// The account exists but no EA rule has been configured for it in the backend's EA_PROFILES.
+interface NoEaSignal {
+  kind: "none";
+  symbol: string;
+  profile?: null;
+}
+
+type EaSignal = GsgSignal | GtsSignal | NoEaSignal;
 
 function useEaSignal(accountId: number, symbol: string | undefined) {
   const [signal, setSignal] = useState<EaSignal | null>(null);
@@ -1965,7 +1973,7 @@ const relationColor = (r: Relation) =>
   r === "above" ? "text-emerald-400" : r === "below" ? "text-red-400" : "text-zinc-400";
 
 function eaSignalBadge(signal: EaSignal | null): { text: string; className: string } {
-  if (!signal) return { text: "", className: "bg-zinc-800 text-zinc-400" };
+  if (!signal || signal.kind === "none") return { text: "", className: "bg-zinc-800 text-zinc-400" };
   if (signal.kind === "gts") {
     if (signal.signal === "WAIT") return { text: "STAND ASIDE", className: "bg-zinc-800 text-zinc-300" };
     const side = signal.signal === "BUY" ? "BUY" : "SELL";
@@ -1982,6 +1990,7 @@ function eaSignalBadge(signal: EaSignal | null): { text: string; className: stri
 // What the open positions mean given the signal, per EA: GSG finishes the old side first,
 // GTS closes everything the moment H1 turns against the side it holds.
 function eaNote(signal: EaSignal, buys: number, sells: number): string | null {
+  if (signal.kind === "none") return null;
   if (signal.kind === "gts") {
     const held = buys > 0 && sells === 0 ? 1 : sells > 0 && buys === 0 ? -1 : 0;
     if (held !== 0 && signal.h1_vote === -held) {
@@ -2226,7 +2235,7 @@ function EaSignalCard({ accountId, label }: { accountId: number; label: string }
   const orders = useAccountOrders(accountId);
   const symbol = positions[0]?.symbol ?? orders[0]?.symbol;
   const { signal, failed } = useEaSignal(accountId, symbol);
-  const profile = signal?.profile;
+  const profile = signal?.profile ?? undefined;
 
   const buys = positions.filter((p) => p.type === "BUY");
   const sells = positions.filter((p) => p.type === "SELL");
@@ -2295,11 +2304,15 @@ function EaSignalCard({ accountId, label }: { accountId: number; label: string }
           <div className="text-xs text-zinc-400 flex items-center gap-1.5">
             <Bot className="h-3.5 w-3.5" /> {filterTitle}
           </div>
-          {signal && <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.className}`}>{badge.text}</span>}
+          {signal && badge.text && <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.className}`}>{badge.text}</span>}
         </div>
 
         {!signal ? (
           <div className="text-xs text-zinc-500 py-1">{failed ? "ดึงค่า indicator ไม่ได้" : "กำลังโหลด..."}</div>
+        ) : signal.kind === "none" ? (
+          <div className="text-xs text-zinc-500 py-1">
+            ยังไม่ได้ตั้งค่า EA ของพอร์ตนี้ — แสดงเฉพาะไม้ที่เปิดอยู่ (เพิ่มใน EA_PROFILES ของ backend เพื่อให้แสดงสัญญาณ)
+          </div>
         ) : (
           <>
             {signal.kind === "gts" ? <GtsFilter signal={signal} /> : <GsgFilter signal={signal} />}
