@@ -1,7 +1,7 @@
 # 📈 Master Plan: MT5 EA Monitor & Control Web App
 
 ## 🎯 Objective
-Web dashboard to monitor and control MetaTrader 5 accounts trading gold/crypto via EA on Exness. Real-time account monitoring, position tracking, live price charts, P&L analytics, and emergency position control (panic close), across 2 MT5 accounts.
+Web dashboard to monitor and control MetaTrader 5 accounts trading gold/crypto via EA on Exness. Real-time account monitoring, position tracking, live price charts, P&L analytics, and emergency position control (panic close), across 3 MT5 accounts.
 
 ## 📊 AI Token Usage Tracker
 This section monitors the AI tokens consumed by the AI Agent during the development of this project.
@@ -10,7 +10,7 @@ This section monitors the AI tokens consumed by the AI Agent during the developm
 ## 🛠️ Tech Stack
 - **Backend:** Python, FastAPI, `MetaTrader5` python package (Windows-only; falls back to an in-memory mock when unavailable, e.g. on macOS dev), Uvicorn.
 - **Frontend:** Next.js 16 (App Router, Turbopack), React 19, Tailwind CSS v4, lucide-react icons, `lightweight-charts` (TradingView's open-source charting library).
-- **Deploy:** Frontend on Vercel (auto-deploy on push to `main`). Backend on a Windows Forex VPS running two MT5 terminal installs side by side, manually redeployed by copying `backend/main.py` over and letting `uvicorn --reload` pick it up.
+- **Deploy:** Frontend on Vercel (auto-deploy on push to `main`). Backend on a Windows Forex VPS running one MT5 terminal install per account side by side, manually redeployed by copying `backend/main.py` over and letting `uvicorn --reload` pick it up.
 - **Network:** Frontend calls its own Next.js API route (`app/api/[...path]/route.ts`), which proxies server-side to the VPS backend — avoids CORS and keeps the backend URL off the client.
 - **PWA:** Installable (manifest + dynamically generated icons), safe-area-aware header, custom pull-to-refresh (no native support in standalone PWA mode), native-style bottom tab bar on mobile.
 
@@ -19,7 +19,7 @@ This section monitors the AI tokens consumed by the AI Agent during the developm
 ## 🏗️ Project Architecture & Features
 
 ### 1. Backend (FastAPI) API Endpoints
-Supports two MT5 accounts/terminals, selected via `{account_id}` path param (`1` or `2`), each mapped to its own terminal executable in `ACCOUNT_PATHS`:
+Supports three MT5 accounts/terminals, selected via `{account_id}` path param (`1`, `2` or `3`), each mapped to its own terminal executable in `ACCOUNT_PATHS`:
 - `GET /api/account/{account_id}` — account details (balance, equity, margin, free margin, margin level, login, name, company, server, trade mode).
 - `GET /api/positions/{account_id}` — all open positions, any symbol (ticket, symbol, type, volume, open/current price, SL, TP, profit).
 - `GET /api/orders/{account_id}` — pending (not yet triggered) orders via `mt5.orders_get()` — limit/stop/stop-limit, any symbol.
@@ -37,9 +37,12 @@ Supports two MT5 accounts/terminals, selected via `{account_id}` path param (`1`
 
 Removed: the EA auto-trading toggle endpoint — the MT5 API cannot actually toggle `AlgoTrading` programmatically, so it was UI-only theater and was pulled along with the button.
 
-Backend switches between the two MT5 terminal installations on the VPS via `mt5.initialize(path=...)`:
+Backend switches between the MT5 terminal installations on the VPS via `mt5.initialize(path=...)` (a wrong or missing path makes every poll of that account shut down and re-init the others, so verify the path before deploying):
 - Account 1: `C:\Program Files\MetaTrader 5\terminal64.exe`
 - Account 2: `C:\Program Files\MetaTrader 5 - Port2\terminal64.exe`
+- Account 3 (#464265697, Exness-MT5Trial17): `C:\Program Files\MetaTrader 5 - Port3\terminal64.exe`
+
+**Adding another account:** install and log in a terminal, add its path to `ACCOUNT_PATHS` (and `EA_DEFAULT_SYMBOL`) in `backend/main.py`, add the id to `ACCOUNT_IDS` in `frontend/app/dashboard.tsx`, and add an `EA_PROFILES` entry if it runs an EA. An account without a profile gets `kind: "none"` from `/api/ea_signal`; its dashboard card shows the open positions and a "not configured" note.
 
 ### 2. Frontend (Next.js) UI Layout
 Three routes sharing one layout, with a bottom tab bar on mobile / top tab bar on desktop (links, so each tab has its own URL and Back works). All UI lives in `frontend/app/dashboard.tsx` (a client module: the `Shell` chrome plus `OverviewTab`, `PositionsTab`, `CalendarTab`); `app/layout.tsx` wraps every route in `Shell`, and `app/page.tsx`, `app/positions/page.tsx`, `app/calendar/page.tsx` are thin pages that render one tab each:
@@ -87,3 +90,4 @@ PWA behavior: installable via manifest + generated icons, sticky safe-area-aware
 - **[Routes per Tab]** The three tabs are now real routes (`/`, `/positions`, `/calendar`) instead of one page switching on local state, so each has a shareable/bookmarkable URL, deep links work, and the browser Back button moves between tabs. The old `app/page.tsx` became `app/dashboard.tsx`; the header, mobile bottom nav and pull-to-refresh moved into a `Shell` mounted from the root layout so they persist across navigations. Pull-to-refresh now reloads whichever route you are on.
 - **[Per-EA Rules on the Dashboard]** Account 1 now runs GoldTrendScalper v1.00 and account 2 GSG v2.09, so the dashboard no longer applies one shared filter to both. Added `EA_PROFILES` (which EA is on which account, plus the facts shown under "กฎของ EA") and a GTS signal engine alongside the GSG one; `/api/ea_signal` dispatches per account. The EA name lives in backend config because it cannot be read from MT5 — update `EA_PROFILES` when an EA is swapped. The GTS engine was checked on synthetic multi-timeframe data (up/down/mixed/low-ADX cases, H1 flip thresholds fed back through the EMAs) and run on real VPS candles.
 - **[Yesterday Preset + Point Labels]** Added an "เมื่อวาน" range preset (hourly axis, like today) and per-point P&L labels on the cumulative chart. Labels use greedy collision avoidance (largest |P&L| first) and a font scaled to the card width so they survive the SVG being shrunk on mobile; the Drawdown chart and the mobile date axis are unchanged.
+- **[Account 3]** Added account 3 (#464265697) with its own terminal path. It appears in every account picker, the comparison/drawdown/symbol charts, the calendar, the price chart and the EA dashboard. It has no `EA_PROFILES` entry yet (the EA's rules still need to be provided), so `/api/ea_signal` answers `kind: "none"` and the card says so instead of erroring. The "พอร์ตเชื่อมต่อ" stat now counts accounts that responded rather than the configured number, mock mode tolerates accounts without canned data, and the comparison bars were narrowed so three fit on a phone.
